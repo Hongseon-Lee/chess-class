@@ -9,7 +9,7 @@
 
 // 이 배포의 지문. 배포할 때 tools/sitefiles.py가 내보내는 파일들로 계산해 바꿔 넣는다.
 // 이 줄은 손으로 고치지 않는다. 'dev'인 채로는(개발 중인 사본) 아무것도 저장하지 않는다.
-const BUILD = '2026-11-17.38e26999'
+const BUILD = '2026-11-26.41b18ee5'
 
 const CACHE_PREFIX = 'chessclass-'
 const CACHE = CACHE_PREFIX + BUILD

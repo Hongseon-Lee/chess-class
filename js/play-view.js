@@ -34,10 +34,11 @@ function el(tag, className, text) {
 //   onEnd      (outcome) => void. 대국이 끝나는 순간마다 부른다(무른 뒤 다시 끝나면 또 부른다).
 //   onEngineMove () => void. 엔진의 수가 놓이고 저장한 직후마다 부른다(그 수로 대국이 끝나면 onEnd보다 먼저).
 //   showMaterial 참이면 상태 줄 밑에 기물 점수 줄을 둔다(02단원 대결).
+//   goalLine   (game) => string. 주면 상태 줄 밑(기물 점수 줄 위)에 대결 목표 줄을 두고, 그릴 때마다 지금 판으로 쓴다(05단원 대결).
 //   endActions [{label, onClick}]. 끝났을 때 보일 단추.
 //   clock, confirm  테스트용으로 바꿔 끼운다.
 export function mountGame(container, session, options) {
-  const { engine, intro = '', onSave = () => {}, onEnd = () => {}, onEngineMove = () => {}, endActions = [], showMaterial = false } = options
+  const { engine, intro = '', onSave = () => {}, onEnd = () => {}, onEngineMove = () => {}, endActions = [], showMaterial = false, goalLine = null } = options
   const clock = options.clock || realClock
   const ask = options.confirm || ((text) => window.confirm(text))
   const game = session.game
@@ -45,6 +46,7 @@ export function mountGame(container, session, options) {
 
   const boardHost = el('div')
   const status = el('p', 'play-status')
+  const goal = goalLine ? el('p', 'muted small play-goal') : null
   const material = showMaterial ? el('p', 'muted small play-material') : null
   const hint = el('p', 'muted small play-hint')
   const box = el('div', 'explain-box')
@@ -56,7 +58,7 @@ export function mountGame(container, session, options) {
   const resignButton = el('button', 'btn btn-quiet btn-play-control', '기권')
   controls.append(undoButton, resignButton)
   const ends = el('div', 'play-ends')
-  container.append(...[boardHost, status, material, hint, box, controls, ends].filter(Boolean))
+  container.append(...[boardHost, status, goal, material, hint, box, controls, ends].filter(Boolean))
 
   const board = createBoard(boardHost)
   const orientation = userColor === 'w' ? 'white' : 'black'
@@ -122,6 +124,8 @@ export function mountGame(container, session, options) {
     board.setInteractive(state === 'user')
 
     paintStatus()
+
+    if (goal) goal.textContent = goalLine(game)
 
     if (material) {
       const sum = materialOf(game)

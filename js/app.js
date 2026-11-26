@@ -3,7 +3,7 @@ import * as engine from './engine.js'
 import { createGameSession, restoreGameSession } from './game-session.js'
 import { loadKpk } from './kpk.js'
 import { createLessonRunner, START_FEN } from './lesson-runner.js'
-import { checkmateMet, winMaterialMet } from './material.js'
+import { checkmateMet, winMaterialMet, developMet, developOutOfMoves, developProgress, developText } from './material.js'
 import { mountGame } from './play-view.js'
 import { createProgress, browserStorage } from './progress.js'
 import { createPuzzleSession } from './puzzle-session.js'
@@ -633,7 +633,8 @@ function showLesson(lessonId) {
   const gameHost = el('div')
   app.appendChild(gameHost)
   let sparOn = false
-  // 목표가 있는 대결(win-material, checkmate)이 목표를 이루기 전에 끝났다. '다시 두기'와 '건너뛰기'를 보인다.
+  // 목표가 있는 대결(win-material, checkmate, develop)이 목표를 이루지 못했다(대국이 끝났거나, develop은 수가 다 찼다).
+  // '다시 두기'와 '건너뛰기'를 보인다.
   let sparFailed = false
   // 안내 칸의 "새로 시작합니다"는 첫 수가 놓이면 거둔다(목표를 이뤘다는 안내는 남긴다).
   let restartNote = false
@@ -702,7 +703,7 @@ function showLesson(lessonId) {
     }
   }
 
-  // 대결의 목표를 이뤘다. 레슨의 '다음'이 나온다. reason: 'mate', 'material', 또는 null(까닭 없이).
+  // 대결의 목표를 이뤘다. 레슨의 '다음'이 나온다. reason: 'mate', 'material', 'develop', 또는 null(까닭 없이).
   // 까닭은 이룬 그 순간의 판에 대한 말이라서 그때만 말한다. over: 대국이 끝났다(그러면 이어 두라고 하지 않는다).
   function showGoalMet(reason, lead, over) {
     runner.submitGoalMet()
@@ -711,11 +712,12 @@ function showLesson(lessonId) {
     feedback.className = 'feedback good'
     if (reason === 'mate') feedback.textContent = '목표를 이뤘습니다. 체크메이트로 이겼습니다.'
     else if (reason === 'material') feedback.textContent = `목표를 이뤘습니다. 엔진이 둔 뒤에도 기물 점수로 ${lead}점 이상 앞섰습니다.`
+    else if (reason === 'develop') feedback.textContent = '목표를 이뤘습니다. 나이트와 비숍을 모두 내보내고 캐슬링했습니다.'
     else if (over) feedback.textContent = '목표를 이뤘습니다. 다음으로 넘어가도 됩니다.'
     else feedback.textContent = '목표를 이뤘습니다. 이어 두어도 되고, 다음으로 넘어가도 됩니다.'
   }
 
-  // 목표를 이루기 전에 대국이 끝났다. '다시 두기'와 '건너뛰기'를 보인다(무르면 거둔다).
+  // 목표를 이루지 못했다(대국이 끝났거나 수가 다 찼다). '다시 두기'와 '건너뛰기'를 보인다(무르면 거둔다).
   function showGoalMissed() {
     sparFailed = true
     restartNote = false
@@ -737,11 +739,16 @@ function showLesson(lessonId) {
       restartNote = true
     }
     if (!session) session = createGameSession({ startFen: view.fen, depth: view.depth, userColor: view.userColor })
-    // 목표가 있는 대결: 기물 점수(win-material, 02단원)와 체크메이트(checkmate, 04단원). 점수 줄은 기물 점수 목표에만 있다.
-    const goalSpar = view.goal === 'win-material' || view.goal === 'checkmate'
+    // 목표가 있는 대결: 기물 점수(win-material, 02단원), 체크메이트(checkmate, 04단원), 전개 마치기(develop, 05단원).
+    // 점수 줄은 기물 점수와 전개 마치기에, 목표 줄은 전개 마치기에만 있다.
+    const goalSpar = ['win-material', 'checkmate', 'develop'].includes(view.goal)
+    // 목표를 이루지 못했는가. 저장된 기록(지금 판과 수)에서 계산한다: 대국이 끝났거나, 전개 마치기는 내 moves번째 수에
+    // 엔진이 답했다(05단원 설계 §4). 그래서 무르면 다시 거짓이 되고, 다시 열어도 같다.
+    const missed = () => !session.goalMet() && (session.outcome() !== null ||
+      (view.goal === 'develop' && developOutOfMoves(session.game, session.userColor, view.moves)))
     if (!goalSpar) {
       if (session.reachedEnd()) runner.submitGameEnd()
-    } else if (session.outcome() && !session.goalMet()) {
+    } else if (missed()) {
       showGoalMissed()
     }
     // 목표를 이룬 대국의 안내는 save()가 쓴다(아래에서 곧바로 한 번 부른다).
@@ -752,24 +759,34 @@ function showLesson(lessonId) {
       // 목표를 이룬 대국이다(다시 열었거나, 이룬 뒤 판이 바뀌었다: 수, 무르기, 기권). 까닭 없는 안내를 쓰고,
       // 대국이 끝났으면 이어 두라고 하지 않는다. 이룬 순간의 까닭은 judge가 이 뒤에 쓴다.
       if (session.goalMet()) showGoalMet(null, view.lead, session.outcome() !== null)
-      // 목표를 이루지 못하고 끝난 대국을 무르면 다시 이어 둔다. 안내와 두 단추를 거둔다.
-      if (sparFailed && !session.outcome()) {
+      // 목표를 이루지 못한 대국을 무르면(끝나기 전으로, 또는 수가 다 차기 전으로) 다시 이어 둔다. 안내와 두 단추를 거둔다.
+      if (sparFailed && !missed()) {
         sparFailed = false
         clearFeedback()
         render()
       }
     }
-    // 판정은 엔진의 수가 놓인 뒤와 대국이 끝났을 때만 한다(material.js, 02단원 설계 §4, 04단원 설계 §4).
+    // 판정은 엔진의 수가 놓인 뒤와 대국이 끝났을 때만 한다(material.js, 02단원 설계 §4, 04·05단원 설계 §4).
     const judge = (engineJustMoved) => {
       if (!goalSpar || session.goalMet()) return
-      const met = view.goal === 'checkmate'
-        ? checkmateMet(session.game, session.userColor)
-        : winMaterialMet(session.game, session.userColor, view.lead, engineJustMoved)
-      if (!met) return
+      let met
+      if (view.goal === 'checkmate') met = checkmateMet(session.game, session.userColor)
+      else if (view.goal === 'develop') met = developMet(session.game, session.userColor, view.moves, engineJustMoved)
+      else met = winMaterialMet(session.game, session.userColor, view.lead, engineJustMoved)
+      if (!met) {
+        // 전개 마치기는 대국이 끝나지 않아도 수가 다 차면 이루지 못한다(끝난 경우는 onEnd가 본다).
+        if (view.goal === 'develop' && engineJustMoved && !sparFailed && !session.outcome() && missed()) {
+          showGoalMissed()
+          render()
+          revealAnswer() // 작은 아이폰에서는 '다시 두기'·'건너뛰기'가 화면 아래에 있다
+        }
+        return
+      }
       session.markGoalMet()
       save(session.record())
       const outcome = session.outcome()
-      showGoalMet(outcome && outcome.kind === 'checkmate' ? 'mate' : 'material', view.lead)
+      const reason = outcome && outcome.kind === 'checkmate' ? 'mate' : view.goal === 'develop' ? 'develop' : 'material'
+      showGoalMet(reason, view.lead)
       render()
       revealAnswer() // 작은 아이폰에서는 '다음'이 화면 아래에 있다
     }
@@ -777,7 +794,8 @@ function showLesson(lessonId) {
     activeGame = mountGame(gameHost, session, {
       engine,
       intro: view.intro,
-      showMaterial: view.goal === 'win-material',
+      showMaterial: view.goal === 'win-material' || view.goal === 'develop',
+      goalLine: view.goal === 'develop' ? (game) => developText(developProgress(game, session.userColor), view.moves) : null,
       onSave: save,
       onEngineMove: () => judge(true),
       onEnd: () => {
